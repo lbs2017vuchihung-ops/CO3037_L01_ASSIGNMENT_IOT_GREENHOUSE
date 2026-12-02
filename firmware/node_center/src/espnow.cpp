@@ -41,7 +41,7 @@ bool espnow_center_init(const uint8_t *slave_mac)
     return (esp_now_add_peer(&peerInfo) == ESP_OK);
 }
 
-bool espnow_send_pump_level(PumpLevel level, bool set_fan, bool auto_mode)
+bool espnow_send_command(PumpLevel level, bool set_fan, bool auto_mode)
 {
     struct_command cmd;
     cmd.target_level = level;

@@ -5,6 +5,7 @@
 #include "config.h"
 #include "espnow.h"
 #include "oled_display.h"
+#include "web_ui.h"
 
 WiFiClient espClient;
 PubSubClient mqttClient(espClient);
@@ -29,7 +30,8 @@ void onCoreIOTRpcCallback(char *topic, byte *payload, unsigned int length)
   }
 
   const char *method = doc["method"] | "";
-  PumpLevel target_level = PUMP_OFF_GREEN;
+  PumpLevel target_level = g_cmd_pump_level;
+  bool target_fan = g_cmd_fan_state;
   bool auto_mode = false;
   bool valid_cmd = false;
 
@@ -47,6 +49,11 @@ void onCoreIOTRpcCallback(char *topic, byte *payload, unsigned int length)
     target_level = state ? PUMP_HIGH_RED : PUMP_OFF_GREEN;
     valid_cmd = true;
   }
+  else if (strcmp(method, "setFan") == 0)
+  {
+    target_fan = doc["params"].as<bool>();
+    valid_cmd = true;
+  }
   // Trường hợp 3: Chuyển chế độ Tự động / Thủ công
   else if (strcmp(method, "setAutoMode") == 0)
   {
@@ -58,7 +65,13 @@ void onCoreIOTRpcCallback(char *topic, byte *payload, unsigned int length)
   if (valid_cmd)
   {
     // Bắn lệnh ngược qua ESP-NOW xuống Node Slave đóng/cắt Relay bơm
-    espnow_send_pump_level(target_level, auto_mode);
+    bool command_queued = espnow_send_command(target_level, target_fan, auto_mode);
+
+    if (command_queued)
+    {
+      g_cmd_pump_level = target_level;
+      g_cmd_fan_state = target_fan;
+    }
 
     // Phản hồi xác nhận RPC về lại CoreIOT (để nút Switch trên Dashboard không bị xoay vòng)
     String topicStr(topic);
@@ -70,7 +83,7 @@ void onCoreIOTRpcCallback(char *topic, byte *payload, unsigned int length)
       StaticJsonDocument<64> respDoc;
       respDoc["pump_level"] = (int)target_level;
       respDoc["fan_state"] = g_cmd_fan_state;
-      respDoc["status"] = "OK";
+      respDoc["status"] = command_queued ? "OK" : "ERROR";
       char respBuf[64];
       serializeJson(respDoc, respBuf);
       mqttClient.publish(respTopic.c_str(), respBuf);
@@ -123,7 +136,10 @@ void publishTelemetry(const struct_telemetry &d, uint32_t rx_count)
   // 2. Đẩy thẳng lên CoreIOT nếu bật kết nối trực tiếp
   if (ENABLE_DIRECT_COREIOT_MQTT && mqttClient.connected())
   {
-    mqttClient.publish("v1/devices/me/telemetry", jsonBuffer);
+    if (!mqttClient.publish("v1/devices/me/telemetry", jsonBuffer))
+    {
+      Serial.println("[MQTT] Failed to publish telemetry");
+    }
   }
 }
 
@@ -156,14 +172,17 @@ void taskCoreIOTAndGateway(void *pvParameters)
     // Kiểm tra nếu có gói telemetry mới từ Node Slave qua ESP-NOW
     struct_telemetry new_pkt;
     uint32_t rx_cnt = 0;
-    if (espnow_consume_new_telemetry(&new_pkt, &rx_cnt))
-    {
+    if (espnow_consume_new_telemetry(&new_pkt, &rx_cnt)){
       g_display_data = new_pkt;
       g_display_rx_count = rx_cnt;
+
       g_cmd_pump_level = new_pkt.pump_level;
       g_cmd_fan_state = new_pkt.fan_state;
+
+      web_ui_update_telemetry(new_pkt, rx_cnt);
+
       publishTelemetry(new_pkt, rx_cnt);
-    }
+    } 
 
     // Lắng nghe lệnh JSON từ PC Gateway qua cổng Serial (nếu điều khiển từ PC/Voice)
     if (Serial.available() > 0)
@@ -202,6 +221,38 @@ void taskCoreIOTAndGateway(void *pvParameters)
         }
       }
     }
+    // Xu ly lenh dieu khien tu Local Webserver
+  bool has_pump = false;
+  bool pump_state = false;
+  bool has_fan = false;
+  bool fan_state = false;
+
+  if (web_ui_get_command(has_pump, pump_state, has_fan, fan_state)){
+    PumpLevel target_level = g_cmd_pump_level;
+    bool target_fan = g_cmd_fan_state;
+
+    if (has_pump)
+    {
+      target_level = pump_state ? PUMP_HIGH_RED : PUMP_OFF_GREEN;
+    }
+
+    if (has_fan)
+    {
+      target_fan = fan_state;
+    }
+
+    if (espnow_send_command(target_level, target_fan, false))
+    {
+      g_cmd_pump_level = target_level;
+      g_cmd_fan_state = target_fan;
+
+      Serial.println("[WEB] ESP-NOW command queued");
+    }
+    else
+    {
+      Serial.println("[WEB] Failed to send ESP-NOW command");
+    }
+}
 
     vTaskDelay(pdMS_TO_TICKS(20));
   }
@@ -253,6 +304,7 @@ void setup()
   // Cấu hình MQTT Server cho CoreIOT
   mqttClient.setServer(COREIOT_SERVER, COREIOT_PORT);
   mqttClient.setCallback(onCoreIOTRpcCallback);
+  mqttClient.setBufferSize(512);
 
   // Khởi tạo ESP-NOW (tự động dùng chung kênh Wi-Fi vừa kết nối)
   if (!espnow_center_init(SLAVE_MAC))
@@ -260,12 +312,26 @@ void setup()
     Serial.println("[LOI] Khong the khoi tao ESP-NOW!");
   }
 
-  // Tạo 2 FreeRTOS Task chạy song song
+  bool web_ready = web_ui_init();
+
+  if (!web_ready)
+  {
+    Serial.println("[WEB] Initialization failed");
+  }
+
+  // Tạo các FreeRTOS Task chạy song song
   xTaskCreate(taskCoreIOTAndGateway, "CoreIOT_Gateway_Task", 6144, NULL, 2, NULL);
   xTaskCreate(taskOledDisplay, "OLED_Display_Task", 4096, NULL, 1, NULL);
-}
 
+  // Khoi tao FreeRTOS Task cho Local Webserver
+  if (web_ready)
+  {
+    if (xTaskCreate(main_server_task, "WebServer_Task", 8192, NULL, 1, NULL) != pdPASS){
+        Serial.println("[WEB] Failed to create server task");
+    }
+  }
+}
 void loop()
 {
-  vTaskDelay(pdMS_TO_TICKS(1000));
+    vTaskDelay(pdMS_TO_TICKS(1000));
 }
