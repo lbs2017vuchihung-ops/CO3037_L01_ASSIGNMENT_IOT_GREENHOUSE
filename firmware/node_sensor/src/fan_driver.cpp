@@ -7,14 +7,14 @@ static bool g_fan_auto = false; // Mặc định false để nhường quyền t
 void fan_init()
 {
     pinMode(FAN_RELAY_PIN, OUTPUT);
-    digitalWrite(FAN_RELAY_PIN, LOW);
+    digitalWrite(FAN_RELAY_PIN, !RELAY_ACTIVE_LEVEL);
     g_fan_state = false;
 }
 
 void fan_set_state(bool turn_on)
 {
     g_fan_state = turn_on;
-    digitalWrite(FAN_RELAY_PIN, g_fan_state ? HIGH : LOW);
+    digitalWrite(FAN_RELAY_PIN, g_fan_state ? RELAY_ACTIVE_LEVEL : !RELAY_ACTIVE_LEVEL);
 }
 
 void fan_set_auto_mode(bool auto_mode)
@@ -30,9 +30,8 @@ bool fan_update(float current_temp)
         {
             fan_set_state(true);
         }
-        else if (current_temp <= (TEMP_THRESHOLD_HIGH - 1.0))
+        else if (current_temp <= (TEMP_THRESHOLD_HIGH - 1.0f))
         {
-            // Trễ 1°C (hysteresis) để tránh Relay đóng/ngắt liên tục quanh 35°C
             fan_set_state(false);
         }
     }

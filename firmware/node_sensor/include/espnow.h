@@ -35,7 +35,7 @@ typedef struct __attribute__((packed))
 } struct_command;
 
 // Callback gọi sang actuator.h khi nhận lệnh từ Node Center
-typedef void (*ActuatorCommandCallback)(PumpLevel target_level, bool auto_mode);
+typedef void (*ActuatorCommandCallback)(PumpLevel target_level, bool set_fan, bool auto_mode);
 
 // Khởi tạo ESP-NOW và đồng bộ kênh Wi-Fi với Router của Node Center
 bool espnow_sensor_init(const uint8_t *center_mac, const char *router_ssid = nullptr);
