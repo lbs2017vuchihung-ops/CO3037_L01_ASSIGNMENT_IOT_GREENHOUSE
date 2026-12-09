@@ -1,4 +1,6 @@
 #pragma once
 #include <Arduino.h>
+
 void dht20_init();
-bool dht20_read(float &temp, float &humidity);
+float dht20_read_temp();
+float dht20_read_hum();

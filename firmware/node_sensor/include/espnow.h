@@ -1,63 +1,56 @@
-#pragma once
+#ifndef NODE_SENSOR_ESPNOW_H
+#define NODE_SENSOR_ESPNOW_H
+
 #include <Arduino.h>
 
-// =====================================================================
-// GIAO THỨC ESP-NOW V1  (Node Sensor <-> Node Center)
-// Phần struct bên dưới PHẢI giống hệt firmware/node_center/include/espnow.h
-// (cùng thứ tự field, packed). Center chỉ nhận gói có đúng
-// len == sizeof(struct_telemetry) nên sai 1 byte là mất toàn bộ dữ liệu.
-// =====================================================================
-
-// 3 mức tưới. Gateway/CoreIOT hiện chỉ dùng 0 (tắt) và 2 (bật);
-// mức 1 chỉ xuất hiện khi RPC setPumpLevel gửi trực tiếp tới Center.
+// Định nghĩa 3 mức tưới đồng bộ giữa Bơm và Đèn giao thông
 enum PumpLevel : uint8_t
 {
-    PUMP_OFF_GREEN = 0,  // Tắt
-    PUMP_LOW_YELLOW = 1, // Bơm ít
-    PUMP_HIGH_RED = 2    // Bơm nhiều
+    PUMP_OFF_GREEN = 0,  // Đèn Xanh: Không bơm
+    PUMP_LOW_YELLOW = 1, // Đèn Vàng: Bơm ít
+    PUMP_HIGH_RED = 2    // Đèn Đỏ:   Bơm nhiều nước
 };
 
-// Node Sensor -> Center (Center đóng gói thành JSON gửi gateway/CoreIOT)
+// Gói tin dữ liệu gửi đi: Slave -> Center
 typedef struct __attribute__((packed))
 {
-    uint32_t packet_id; // Số thứ tự gói (1, 2, 3...)
-    float temp;         // Nhiệt độ không khí (°C)
-    float hum_air;      // Độ ẩm không khí (%)
-    int hum_soil;       // Độ ẩm đất (%)
-    int light;          // Cường độ ánh sáng (%)
-    int nitrogen;       // N (mg/kg)
-    int phosphorus;     // P (mg/kg)
-    int potassium;      // K (mg/kg)
-    PumpLevel pump_level; // Trạng thái bơm THỰC TẾ: 0 tắt, 1/2 đang bơm
-    bool fan_state;     // Trạng thái quạt THỰC TẾ
+    uint32_t packet_id;   // Số thứ tự gói tin đã gửi (1, 2, 3...)
+    float temp;           // Nhiệt độ không khí - DHT20 (°C)
+    float hum_air;        // Độ ẩm không khí - DHT20 (%)
+    int hum_soil;         // Độ ẩm đất - Cảm biến 2 càng (%)
+    int light;            // Cường độ ánh sáng (%)
+    int nitrogen;         // Chỉ số Nitơ (N) - RS485 (mg/kg)
+    int phosphorus;       // Chỉ số Phốt pho (P) - RS485 (mg/kg)
+    int potassium;        // Chỉ số Kali (K) - RS485 (mg/kg)
+    PumpLevel pump_level; // Mức bơm & màu đèn giao thông hiện tại (0, 1, 2)
+    bool fan_state;       // Trạng thái thực tế của quạt (true: BẬT, false: TẮT)
 } struct_telemetry;
 
-// Center -> Node Sensor (từ Web gateway / CoreIOT RPC / Web LAN của Center)
+// Gói tin lệnh nhận về: Center / CoreIOT -> Slave
 typedef struct __attribute__((packed))
 {
-    PumpLevel target_level; // Mức bơm yêu cầu (chỉ áp dụng ở MANUAL)
-    bool set_fan;           // Quạt yêu cầu (chỉ áp dụng ở MANUAL)
-    bool auto_mode;         // Chỉ áp dụng khi CMD_APPLY_MODE được bật
-    uint8_t apply_flags;    // Các trường có hiệu lực, tránh slider đổi chế độ
-    float temp_threshold;   // Slider nhiệt độ (15..45 C)
-    uint8_t soil_threshold; // Slider độ ẩm đất (10..90 %)
+    PumpLevel target_level; // Mức bơm yêu cầu (0: Xanh/Tắt, 1: Vàng/Ít, 2: Đỏ/Nhiều)
+    bool set_fan;           // Lệnh điều khiển quạt (true: BẬT, false: TẮT)
+    bool auto_mode;         // true: Tự động theo ngưỡng, false: Điều khiển tay
 } struct_command;
 
-enum : uint8_t {
-    CMD_APPLY_MODE = 1 << 0,
-    CMD_APPLY_MANUAL = 1 << 1,
-    CMD_APPLY_TEMP_THRESHOLD = 1 << 2,
-    CMD_APPLY_SOIL_THRESHOLD = 1 << 3
-};
+// Callback gọi sang actuator.h khi nhận lệnh từ Node Center
+typedef void (*ActuatorCommandCallback)(PumpLevel target_level, bool set_fan, bool auto_mode);
 
-static_assert(sizeof(struct_telemetry) == 34, "struct_telemetry phai khop Node Center (34 byte)");
-static_assert(sizeof(struct_command) == 9, "struct_command phai khop Node Center (9 byte)");
+// Khởi tạo ESP-NOW và đồng bộ kênh Wi-Fi với Router của Node Center
+bool espnow_sensor_init(const uint8_t *center_mac, const char *router_ssid = nullptr);
 
-// Đồng bộ kênh Wi-Fi với router mà Node Center đang kết nối rồi khởi tạo ESP-NOW
-bool espnow_sensor_init(const uint8_t *center_mac, const char *router_ssid);
-bool espnow_send_telemetry(const struct_telemetry &pkt);
+// Đăng ký hàm xử lý bên actuator.cpp để điều khiển Relay + Đèn giao thông
+void espnow_set_actuator_callback(ActuatorCommandCallback cb);
 
+// Nhận data từ các file .h của sensor, đóng gói, tăng biến đếm và gửi sang Center
+bool espnow_pack_and_send(
+    float temp, float hum_air, int hum_soil, int light,
+    int n, int p, int k, PumpLevel pump_level, bool fan_state);
+
+// Lấy thống kê số gói tin (dùng hiển thị LCD tại chỗ & đo đạc Chương 4)
 uint32_t espnow_get_sent_count();
 uint32_t espnow_get_success_count();
 uint32_t espnow_get_fail_count();
-uint32_t espnow_get_rx_dropped();
+
+#endif
