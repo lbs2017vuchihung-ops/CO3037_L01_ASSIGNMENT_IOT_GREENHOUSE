@@ -56,6 +56,8 @@ class FarmLabGateway:
             "potassium": 0,
             "pump_state": False,
             "fan_state": False,
+            "temp_threshold": 35.0,
+            "soil_threshold": 38,
             # False = MANUAL (điều khiển tay), True = AUTO (tự động)
             "auto_mode": False,
             "serial_ok": False,
@@ -90,7 +92,9 @@ class FarmLabGateway:
             # Truy vấn trạng thái auto_mode hiện tại từ CoreIOT ngay khi vừa kết nối
             client.publish(
                 "v1/devices/me/attributes/request/1",
-                json.dumps({"sharedKeys": "auto_mode"}),
+                json.dumps(
+                    {"sharedKeys": "auto_mode,temp_threshhold,soil_threshhold,temp_threshold,soil_threshold"}),
+                qos=1,
             )
             self.publish_actuator_state()
         else:
@@ -127,7 +131,27 @@ class FarmLabGateway:
                             self.push_log(
                                 f"[CoreIOT -> Web & Center] Auto Mode = {is_auto}")
                         break
+                for tk in ("temp_threshhold", "temp_threshold"):
+                    if tk in attr_data:
+                        new_temp_th = float(attr_data[tk])
+                        if float(self.state.get("temp_threshold", 35.0)) != new_temp_th:
+                            self.state["temp_threshold"] = new_temp_th
+                            self.push_log(
+                                f"[CoreIOT -> Web] Temp Threshold = {new_temp_th:g}°C")
+                            self.send_command_to_center(
+                                {"temp_threshold": new_temp_th})
+                        break
 
+                for sk in ("soil_threshhold", "soil_threshold"):
+                    if sk in attr_data:
+                        new_soil_th = int(float(attr_data[sk]))
+                        if int(self.state.get("soil_threshold", 38)) != new_soil_th:
+                            self.state["soil_threshold"] = new_soil_th
+                            self.push_log(
+                                f"[CoreIOT -> Web] Soil Threshold = {new_soil_th}%")
+                            self.send_command_to_center(
+                                {"soil_threshold": new_soil_th})
+                        break
             # 2. Xử lý lệnh RPC từ CoreIOT (Water Pump / Ventilation Fan / RPC Switch)
             elif "rpc/request/" in msg.topic:
                 method = str(payload.get("method", "")).strip()
@@ -238,6 +262,12 @@ class FarmLabGateway:
             self.state["auto_mode"] = value
             cmd = {"auto": value}
             desc = f"Chế độ tự động -> {'AUTO (Khóa nút tay)' if value else 'MANUAL (Mở khóa nút tay)'}"
+            if self.mqtt_client and self.state.get("mqtt_ok"):
+                self.mqtt_client.publish(
+                    "v1/devices/me/attributes",
+                    json.dumps({"auto_mode": bool(value)}),
+                    qos=1,
+                )
         elif device in ("pump", "fan"):
             if self.state["auto_mode"]:
                 self.push_log(
@@ -259,6 +289,29 @@ class FarmLabGateway:
         self.push_log(f"[Web -> Center & CoreIOT] {desc}")
         self.send_command_to_center(cmd)
         self.publish_actuator_state()
+
+    def set_threshold(self, key: str, value):
+        """Cập nhật ngưỡng từ Web/Voice và đồng bộ lên CoreIOT + Node Center."""
+        self.state[key] = value
+        label = "Ngưỡng nhiệt độ" if key == "temp_threshold" else "Ngưỡng độ ẩm đất"
+        unit = "°C" if key == "temp_threshold" else "%"
+        self.push_log(f"[Web -> Center & CoreIOT] {label} -> {value}{unit}")
+
+        if key == "temp_threshold":
+            mqtt_payload = {"temp_threshhold": value, "temp_threshold": value}
+        else:
+            mqtt_payload = {"soil_threshhold": value, "soil_threshold": value}
+
+        payload_str = json.dumps(mqtt_payload)
+        if self.mqtt_client and self.state.get("mqtt_ok"):
+            r1 = self.mqtt_client.publish(
+                self.cfg["coreiot"]["telemetry_topic"], payload_str, qos=1)
+            r2 = self.mqtt_client.publish(
+                "v1/devices/me/attributes", payload_str, qos=1)
+            self.push_log(
+                f"[Gateway -> CoreIOT] Đã đẩy {payload_str} (rc={r1.rc},{r2.rc})")
+
+        self.send_command_to_center({key: value})
 
     def connect_serial(self):
         port = self.cfg["serial"]["port"]

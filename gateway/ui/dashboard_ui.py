@@ -1,5 +1,11 @@
+import json
 import time
 from nicegui import ui
+
+try:
+    from services.voice_nlu import parse_voice_command
+except ImportError:
+    from gateway.services.voice_nlu import parse_voice_command
 
 
 def init_dashboard(gateway):
@@ -28,6 +34,90 @@ def init_dashboard(gateway):
                     z-index: 2; background-size: 100% 4px; pointer-events: none;
                 }
             </style>
+            <script>
+                window._activeRecognition = null;
+                window._isListening = false;
+
+                window.speakVietnamese = function(text) {
+                    if (!('speechSynthesis' in window) || !text) return;
+                    window.speechSynthesis.cancel();
+                    const utter = new SpeechSynthesisUtterance(text);
+                    utter.lang = 'vi-VN';
+                    utter.rate = 1.05;
+                    window.speechSynthesis.speak(utter);
+                };
+
+                window.startVoiceControl = function() {
+                    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                    if (!SpeechRecognition) {
+                        emitEvent('voice_error', { error: 'Trình duyệt không hỗ trợ Web Speech API (hãy dùng Chrome hoặc Edge).' });
+                        return;
+                    }
+
+                    if ('speechSynthesis' in window) {
+                        window.speechSynthesis.cancel();
+                    }
+
+                    if (window._isListening && window._activeRecognition) {
+                        try { window._activeRecognition.stop(); } catch (e) {}
+                        return;
+                    }
+
+                    if (window._activeRecognition) {
+                        try { window._activeRecognition.abort(); } catch (e) {}
+                        window._activeRecognition = null;
+                    }
+
+                    const recognition = new SpeechRecognition();
+                    recognition.lang = 'vi-VN';
+                    recognition.continuous = false;
+                    recognition.interimResults = false;
+                    recognition.maxAlternatives = 1;
+                    window._activeRecognition = recognition;
+
+                    recognition.onstart = function() {
+                        window._isListening = true;
+                        emitEvent('voice_state', { listening: true });
+                    };
+
+                    recognition.onresult = function(event) {
+                        if (event.results && event.results[0] && event.results[0][0]) {
+                            const transcript = event.results[0][0].transcript;
+                            emitEvent('voice_command', { text: transcript });
+                        }
+                    };
+
+                    recognition.onerror = function(event) {
+                        window._isListening = false;
+                        window._activeRecognition = null;
+                        emitEvent('voice_state', { listening: false });
+
+                        if (event.error === 'aborted') return;
+                        let msg = 'Lỗi thu âm: ' + event.error;
+                        if (event.error === 'not-allowed') {
+                            msg = 'Trình duyệt bị chặn quyền Micro. Hãy cấp quyền Micro cho localhost:8080.';
+                        } else if (event.error === 'no-speech') {
+                            msg = 'Không nghe thấy giọng nói, hãy bấm Nói lệnh và nói lại.';
+                        }
+                        emitEvent('voice_error', { error: msg });
+                    };
+
+                    recognition.onend = function() {
+                        window._isListening = false;
+                        window._activeRecognition = null;
+                        emitEvent('voice_state', { listening: false });
+                    };
+
+                    try {
+                        recognition.start();
+                    } catch (err) {
+                        window._isListening = false;
+                        window._activeRecognition = null;
+                        emitEvent('voice_state', { listening: false });
+                        emitEvent('voice_error', { error: 'Không thể bật Micro: ' + err.message });
+                    }
+                };
+            </script>
         """)
 
         ui.query("body").classes(
@@ -263,6 +353,222 @@ def init_dashboard(gateway):
                                 "auto", bool(e.value)),
                         ).props("color=teal size=lg")
 
+                # 3.2. HÀNG NGƯỠNG CẢNH BÁO & TỰ ĐỘNG (THRESHOLD SLIDERS)
+                def handle_threshold_slider(key: str, raw_val):
+                    if is_syncing_ui:
+                        return
+                    if key == "temp_threshold":
+                        val = round(float(raw_val), 1)
+                        disp = int(val) if val.is_integer() else val
+                        if float(gateway.state.get("temp_threshold", 35.0)) == float(disp):
+                            return
+                        lbl_temp_th.set_text(f"{disp} °C")
+                        if hasattr(gateway, "set_threshold"):
+                            gateway.set_threshold("temp_threshold", disp)
+                    else:
+                        val = int(round(float(raw_val)))
+                        if int(gateway.state.get("soil_threshold", 38)) == val:
+                            return
+                        lbl_soil_th.set_text(f"{val} %")
+                        if hasattr(gateway, "set_threshold"):
+                            gateway.set_threshold("soil_threshold", val)
+
+                with ui.grid(columns=2).classes("w-full gap-4"):
+                    with ui.card().classes("glass-card rounded-2xl p-4"):
+                        with ui.row().classes("w-full justify-between items-center"):
+                            with ui.row().classes("items-center gap-1.5 font-bold text-gray-800 text-sm"):
+                                ui.icon("thermostat", size="sm").classes(
+                                    "text-orange-600")
+                                ui.label("Temperature Threshold")
+                            ui.badge("0 – 50 °C", color="orange").classes(
+                                "text-[10px] font-bold")
+
+                        lbl_temp_th = ui.label(
+                            f"{int(gateway.state.get('temp_threshold', 35))} °C"
+                        ).classes("text-3xl font-black text-orange-600 self-center my-1")
+
+                        slider_temp_th = ui.slider(
+                            min=0,
+                            max=50,
+                            step=1,
+                            value=float(gateway.state.get(
+                                "temp_threshold", 35)),
+                            on_change=lambda e: handle_threshold_slider(
+                                "temp_threshold", e.value),
+                        ).props("color=deep-orange label")
+
+                    with ui.card().classes("glass-card rounded-2xl p-4"):
+                        with ui.row().classes("w-full justify-between items-center"):
+                            with ui.row().classes("items-center gap-1.5 font-bold text-gray-800 text-sm"):
+                                ui.icon("opacity", size="sm").classes(
+                                    "text-emerald-600")
+                                ui.label("Soil Moisture Threshold")
+                            ui.badge("0 – 100 %", color="green").classes(
+                                "text-[10px] font-bold")
+
+                        lbl_soil_th = ui.label(
+                            f"{int(gateway.state.get('soil_threshold', 38))} %"
+                        ).classes("text-3xl font-black text-emerald-600 self-center my-1")
+
+                        slider_soil_th = ui.slider(
+                            min=0,
+                            max=100,
+                            step=1,
+                            value=int(gateway.state.get("soil_threshold", 38)),
+                            on_change=lambda e: handle_threshold_slider(
+                                "soil_threshold", e.value),
+                        ).props("color=green label")
+
+                # 3.5. KHỐI ĐIỀU KHIỂN BẰNG GIỌNG NÓI TIẾNG VIỆT (WEB SPEECH API + NLU)
+                with ui.card().classes("glass-card w-full rounded-2xl p-4"):
+                    with ui.row().classes("w-full justify-between items-center mb-2"):
+                        with ui.row().classes("items-center gap-2"):
+                            ui.icon("record_voice_over", size="sm").classes(
+                                "text-emerald-600")
+                            ui.label("Điều Khiển Giọng Nói (Tiếng Việt)").classes(
+                                "text-xs font-extrabold text-gray-500 tracking-widest uppercase"
+                            )
+                        badge_voice_status = ui.badge("SẴN SÀNG", color="teal").classes(
+                            "text-[10px] font-bold px-2.5 py-0.5"
+                        )
+
+                    with ui.row().classes("w-full items-center gap-3 flex-wrap sm:flex-nowrap"):
+                        btn_mic = ui.button(
+                            "Nói lệnh",
+                            icon="mic",
+                            on_click=lambda: ui.run_javascript(
+                                "window.startVoiceControl()"),
+                        ).props("color=positive unelevated").classes(
+                            "font-bold rounded-xl px-4 py-2 shrink-0 shadow-sm"
+                        )
+
+                        txt_voice_manual = ui.input(
+                            placeholder='Ví dụ: "Đặt ngưỡng nhiệt độ 32 độ", "Nhiệt độ bao nhiêu"...'
+                        ).props("outlined dense rounded").classes("w-full bg-white/80")
+
+                        ui.button(
+                            icon="send",
+                            on_click=lambda: process_voice_input(
+                                txt_voice_manual.value, clear_input=True),
+                        ).props("flat round color=positive").tooltip("Gửi lệnh văn bản")
+
+                    with ui.row().classes("w-full justify-between items-center mt-2 px-1 text-xs"):
+                        lbl_voice_heard = ui.label("Chưa có lệnh thoại nào.").classes(
+                            "text-gray-500 italic"
+                        )
+                        lbl_voice_reply = ui.label("").classes(
+                            "font-bold text-emerald-700"
+                        )
+
+                def process_voice_input(raw_text: str, clear_input: bool = False):
+                    nonlocal is_syncing_ui
+                    text = (raw_text or "").strip()
+                    if not text:
+                        return
+                    if clear_input:
+                        txt_voice_manual.value = ""
+
+                    lbl_voice_heard.set_text(f'Bạn nói: "{text}"')
+                    res = parse_voice_command(text, state=gateway.state)
+                    action = res.get("action")
+
+                    if res["ok"] and action == "control":
+                        device = res["device"]
+                        val = bool(res["value"])
+                        is_syncing_ui = True
+                        if device == "auto":
+                            sw_auto.value = val
+                            apply_auto_lock(val)
+                        elif device == "fan":
+                            sw_fan.value = val
+                        elif device == "pump":
+                            sw_pump.value = val
+                        is_syncing_ui = False
+
+                        gateway.set_from_web(device, val)
+                        gateway.push_log(
+                            f'[Voice -> Web] "{text}" => {res["reply"]}')
+                        lbl_voice_reply.classes(
+                            replace="font-bold text-emerald-700"
+                        ).set_text(res["reply"])
+
+                    elif res["ok"] and action == "set_threshold":
+                        key = res["device"]
+                        val = res["value"]
+                        is_syncing_ui = True
+                        if key == "temp_threshold":
+                            slider_temp_th.value = float(val)
+                            lbl_temp_th.set_text(f"{val} °C")
+                        elif key == "soil_threshold":
+                            slider_soil_th.value = int(val)
+                            lbl_soil_th.set_text(f"{val} %")
+                        is_syncing_ui = False
+
+                        if hasattr(gateway, "set_threshold"):
+                            gateway.set_threshold(key, val)
+                        else:
+                            gateway.state[key] = val
+                        gateway.push_log(
+                            f'[Voice -> Threshold] "{text}" => {res["reply"]}')
+                        lbl_voice_reply.classes(
+                            replace="font-bold text-emerald-700"
+                        ).set_text(res["reply"])
+
+                    elif res["ok"] and action == "query_sensor":
+                        gateway.push_log(
+                            f'[Voice Query] "{text}" => {res["reply"]}')
+                        is_danger = "nguy hiểm" in res["reply"].lower(
+                        ) or "cảnh báo" in res["reply"].lower()
+                        lbl_voice_reply.classes(
+                            replace="font-bold text-red-600" if is_danger else "font-bold text-emerald-700"
+                        ).set_text(res["reply"])
+
+                    else:
+                        gateway.push_log(f'[Voice] "{text}" => {res["reply"]}')
+                        lbl_voice_reply.classes(
+                            replace="font-bold text-amber-600"
+                        ).set_text(res["reply"])
+
+                    ui.run_javascript(
+                        f"window.speakVietnamese({json.dumps(res['reply'])})")
+
+                txt_voice_manual.on(
+                    "keydown.enter",
+                    lambda: process_voice_input(
+                        txt_voice_manual.value, clear_input=True),
+                )
+
+                def on_voice_state(e):
+                    listening = bool((e.args or {}).get("listening", False))
+                    if listening:
+                        btn_mic.props(remove="color=positive icon=mic",
+                                      add="color=negative icon=graphic_eq")
+                        btn_mic.set_text("Đang nghe...")
+                        badge_voice_status.set_text("ĐANG THU ÂM")
+                        badge_voice_status.props("color=negative")
+                    else:
+                        btn_mic.props(
+                            remove="color=negative icon=graphic_eq", add="color=positive icon=mic")
+                        btn_mic.set_text("Nói lệnh")
+                        badge_voice_status.set_text("SẴN SÀNG")
+                        badge_voice_status.props("color=teal")
+
+                def on_voice_command(e):
+                    transcript = (e.args or {}).get("text", "")
+                    process_voice_input(transcript, clear_input=False)
+
+                def on_voice_error(e):
+                    err_msg = (e.args or {}).get(
+                        "error", "Không nhận diện được giọng nói.")
+                    lbl_voice_reply.classes(
+                        replace="font-bold text-red-600"
+                    ).set_text(err_msg)
+                    gateway.push_log(f"[Voice Error] {err_msg}")
+
+                ui.on("voice_state", on_voice_state)
+                ui.on("voice_command", on_voice_command)
+                ui.on("voice_error", on_voice_error)
+
                 # 4. BIỂU ĐỒ THỜI GIAN THỰC
                 with ui.grid(columns=2).classes("w-full gap-4"):
                     with ui.card().classes("glass-card rounded-3xl p-4"):
@@ -350,8 +656,9 @@ def init_dashboard(gateway):
                 )
 
             temp = st["temp"]
-            if temp > 35.0:
-                lbl_traffic_status.set_text("QUÁ NÓNG (> 35°C)")
+            temp_th = float(st.get("temp_threshold", 35.0))
+            if temp > temp_th:
+                lbl_traffic_status.set_text(f"QUÁ NÓNG (> {temp_th:g}°C)")
                 lbl_traffic_status.props("color=negative")
                 light_green.classes(
                     replace="bg-green-900/40", remove="bg-green-500 shadow-[0_0_20px_rgba(34,197,94,0.9)]")
@@ -359,8 +666,9 @@ def init_dashboard(gateway):
                     replace="bg-yellow-900/40", remove="bg-yellow-400 shadow-[0_0_20px_rgba(250,204,21,0.9)]")
                 light_red.classes(
                     replace="bg-red-500 shadow-[0_0_20px_rgba(239,68,68,0.9)]", remove="bg-red-900/40")
-            elif temp >= 30.0:
-                lbl_traffic_status.set_text("CẢNH BÁO ẤM (30–35°C)")
+            elif temp >= temp_th - 5.0:
+                lbl_traffic_status.set_text(
+                    f"CẢNH BÁO ẤM ({temp_th - 5:g}–{temp_th:g}°C)")
                 lbl_traffic_status.props("color=warning")
                 light_green.classes(
                     replace="bg-green-900/40", remove="bg-green-500 shadow-[0_0_20px_rgba(34,197,94,0.9)]")
@@ -369,7 +677,7 @@ def init_dashboard(gateway):
                 light_red.classes(
                     replace="bg-red-900/40", remove="bg-red-500 shadow-[0_0_20px_rgba(239,68,68,0.9)]")
             else:
-                lbl_traffic_status.set_text("MÁT MẺ (< 30°C)")
+                lbl_traffic_status.set_text(f"MÁT MẺ (< {temp_th - 5:g}°C)")
                 lbl_traffic_status.props("color=positive")
                 light_green.classes(
                     replace="bg-green-500 shadow-[0_0_20px_rgba(34,197,94,0.9)]", remove="bg-green-900/40")
@@ -398,6 +706,19 @@ def init_dashboard(gateway):
                 sw_fan.value = bool(st["fan_state"])
             if sw_pump.value != bool(st["pump_state"]):
                 sw_pump.value = bool(st["pump_state"])
+
+            # Đồng bộ 2 thẻ ngưỡng lên giao diện Web
+            cur_temp_th = round(float(st.get("temp_threshold", 35.0)), 1)
+            disp_temp_th = int(
+                cur_temp_th) if cur_temp_th.is_integer() else cur_temp_th
+            lbl_temp_th.set_text(f"{disp_temp_th} °C")
+            if slider_temp_th.value != disp_temp_th:
+                slider_temp_th.value = disp_temp_th
+
+            cur_soil_th = int(st.get("soil_threshold", 38))
+            lbl_soil_th.set_text(f"{cur_soil_th} %")
+            if slider_soil_th.value != cur_soil_th:
+                slider_soil_th.value = cur_soil_th
 
             apply_auto_lock(is_auto)
             is_syncing_ui = False
