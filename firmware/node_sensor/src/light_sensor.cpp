@@ -15,11 +15,12 @@ void light_init() {
 int light_read_percent() {
   if (!bh1750_ready) {
     bh1750_ready = lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE_2, BH1750_I2C_ADDR, &Wire);
-    if (!bh1750_ready) return 0;
+    if (!bh1750_ready) return -1;
   }
 
   float lux = lightMeter.readLightLevel();
-  if (lux <= 0.0f) return 0;
+  if (!isfinite(lux) || lux < 0.0f) return -1;
+  if (lux == 0.0f) return 0;
 
   // Quy đổi theo thang Logarit: nhạy ở vùng ánh sáng yếu, không bị bão hòa sớm ngoài nắng
   float pct = (log10f(lux + 1.0f) / log10f((float)LIGHT_MAX_LUX + 1.0f)) * 100.0f;

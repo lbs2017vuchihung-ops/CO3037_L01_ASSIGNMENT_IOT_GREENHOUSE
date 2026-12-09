@@ -1,44 +1,14 @@
 #include "fan_driver.h"
 #include "config.h"
-
-static bool g_fan_state = false;
-static bool g_fan_auto = false; // Mặc định false để nhường quyền tự động cho CoreIOT RuleChain
-
-void fan_init()
-{
-    pinMode(FAN_RELAY_PIN, OUTPUT);
-    digitalWrite(FAN_RELAY_PIN, !RELAY_ACTIVE_LEVEL);
-    g_fan_state = false;
+static bool fan_state = false;
+void fan_init() {
+  digitalWrite(RELAY_FAN_PIN, !RELAY_ACTIVE_LEVEL);
+  pinMode(RELAY_FAN_PIN, OUTPUT);
+  fan_state = false;
 }
-
-void fan_set_state(bool turn_on)
-{
-    g_fan_state = turn_on;
-    digitalWrite(FAN_RELAY_PIN, g_fan_state ? RELAY_ACTIVE_LEVEL : !RELAY_ACTIVE_LEVEL);
+void fan_set_state(bool on) {
+  if (fan_state == on) return;
+  fan_state = on;
+  digitalWrite(RELAY_FAN_PIN, on ? RELAY_ACTIVE_LEVEL : !RELAY_ACTIVE_LEVEL);
 }
-
-void fan_set_auto_mode(bool auto_mode)
-{
-    g_fan_auto = auto_mode;
-}
-
-bool fan_update(float current_temp)
-{
-    if (g_fan_auto && !isnan(current_temp))
-    {
-        if (current_temp > TEMP_THRESHOLD_HIGH)
-        {
-            fan_set_state(true);
-        }
-        else if (current_temp <= (TEMP_THRESHOLD_HIGH - 1.0f))
-        {
-            fan_set_state(false);
-        }
-    }
-    return g_fan_state;
-}
-
-bool fan_get_state()
-{
-    return g_fan_state;
-}
+bool fan_get_state() { return fan_state; }

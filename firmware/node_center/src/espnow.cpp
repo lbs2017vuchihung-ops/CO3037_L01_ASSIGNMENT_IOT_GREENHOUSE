@@ -43,11 +43,23 @@ bool espnow_center_init(const uint8_t *slave_mac)
 
 bool espnow_send_command(PumpLevel level, bool set_fan, bool auto_mode)
 {
-    struct_command cmd;
+    struct_command cmd = {};
     cmd.target_level = level;
     cmd.set_fan = set_fan;
     cmd.auto_mode = auto_mode;
-    return (esp_now_send(g_slave_mac, (uint8_t *)&cmd, sizeof(cmd)) == ESP_OK);
+    cmd.apply_flags = CMD_APPLY_MODE | CMD_APPLY_MANUAL;
+    return esp_now_send(g_slave_mac, (uint8_t *)&cmd, sizeof(cmd)) == ESP_OK;
+}
+
+bool espnow_send_thresholds(bool has_temp, float temp, bool has_soil, uint8_t soil)
+{
+    if (!has_temp && !has_soil) return false;
+    struct_command cmd = {};
+    cmd.apply_flags = (has_temp ? CMD_APPLY_TEMP_THRESHOLD : 0) |
+                      (has_soil ? CMD_APPLY_SOIL_THRESHOLD : 0);
+    cmd.temp_threshold = temp;
+    cmd.soil_threshold = soil;
+    return esp_now_send(g_slave_mac, (uint8_t *)&cmd, sizeof(cmd)) == ESP_OK;
 }
 
 bool espnow_consume_new_telemetry(struct_telemetry *out_data, uint32_t *out_rx_count)
