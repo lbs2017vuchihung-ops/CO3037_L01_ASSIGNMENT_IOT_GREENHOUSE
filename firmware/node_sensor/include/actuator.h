@@ -1,9 +1,7 @@
 #pragma once
 #include <Arduino.h>
-#include "espnow.h"
-
+#include "control_logic.h"
 void actuator_init();
-void actuator_set_auto_mode(bool auto_mode);
-void actuator_set_level(PumpLevel level);
-void actuator_set_pump(bool turn_on);
-PumpLevel actuator_update(int soil_percent,float temp);
+void actuator_set_pump(bool on);
+bool actuator_pump_state();
+void actuator_set_light(greenhouse::LedColor color);
