@@ -6,77 +6,88 @@
 #include <freertos/semphr.h>
 #include <freertos/queue.h>
 
-static constexpr uint16_t WEB_SERVER_PORT = 80; 
-static constexpr uint8_t COMMAND_QUEUE_LENGTH = 8; 
+static constexpr uint16_t WEB_SERVER_PORT = 80;
+static constexpr uint8_t COMMAND_QUEUE_LENGTH = 8;
 
-//Khởi tạo đối tượng webserver
-static WebServer server(WEB_SERVER_PORT); 
+// Khởi tạo đối tượng webserver
+static WebServer server(WEB_SERVER_PORT);
 
-//Dữ liệu telemetry mới nhất 
-static struct_telemetry web_data = {}; 
-static uint32_t web_rx_count = 0; 
+// Dữ liệu telemetry mới nhất
+static struct_telemetry web_data = {};
+static uint32_t web_rx_count = 0;
 
-//Trạng thái dữ liệu 
-static bool web_has_data = false; //đã nhận dl hay chưa
-static uint32_t web_last_update = 0; //thời điểm nhận gần nhất 
+// Trạng thái dữ liệu
+static bool web_has_data = false;    // đã nhận dl hay chưa
+static uint32_t web_last_update = 0; // thời điểm nhận gần nhất
 
-//Mutex 
-static SemaphoreHandle_t telemetry_mutex = NULL; 
+// Mutex
+static SemaphoreHandle_t telemetry_mutex = NULL;
 
-//Queue
-static QueueHandle_t command_queue = NULL; 
+// Queue
+static QueueHandle_t command_queue = NULL;
 
-//Khoảng tgian ban đầu để xác định dữ liệu đã cũ
+// Khoảng tgian ban đầu để xác định dữ liệu đã cũ
 static constexpr uint32_t TELEMETRY_TIMEOUT_MS = 10000;
 
-struct WebCommand{
-    bool has_pump; 
-    bool pump_state; 
-    bool has_fan; 
-    bool fan_state; 
+struct WebCommand
+{
+    bool has_pump;
+    bool pump_state;
+    bool has_fan;
+    bool fan_state;
 };
 
-bool web_ui_init(){
-    if(telemetry_mutex != NULL && command_queue != NULL) return true; 
+bool web_ui_init()
+{
+    if (telemetry_mutex != NULL && command_queue != NULL)
+        return true;
 
-    telemetry_mutex = xSemaphoreCreateMutex(); 
+    telemetry_mutex = xSemaphoreCreateMutex();
 
-    if(telemetry_mutex == NULL){
-        Serial.print("[WEB] Fail to create mutex"); 
-        return false; 
+    if (telemetry_mutex == NULL)
+    {
+        Serial.print("[WEB] Fail to create mutex");
+        return false;
     }
 
-    command_queue = xQueueCreate(COMMAND_QUEUE_LENGTH, sizeof(WebCommand)); 
+    command_queue = xQueueCreate(COMMAND_QUEUE_LENGTH, sizeof(WebCommand));
 
-    if(command_queue == NULL){
-        Serial.print("[WEB] Fail to create queue"); 
-        vSemaphoreDelete(telemetry_mutex); 
+    if (command_queue == NULL)
+    {
+        Serial.print("[WEB] Fail to create queue");
+        vSemaphoreDelete(telemetry_mutex);
         telemetry_mutex = NULL;
-        return false; 
+        return false;
     }
-    return true; 
+    return true;
 }
 
-void web_ui_update_telemetry(const struct_telemetry &data, uint32_t rx_count){
-    if(telemetry_mutex == NULL) return; 
+void web_ui_update_telemetry(const struct_telemetry &data, uint32_t rx_count)
+{
+    if (telemetry_mutex == NULL)
+        return;
 
-    if(xSemaphoreTake(telemetry_mutex, portMAX_DELAY) == pdTRUE){
-        web_data = data; 
-        web_rx_count = rx_count; 
+    if (xSemaphoreTake(telemetry_mutex, portMAX_DELAY) == pdTRUE)
+    {
+        web_data = data;
+        web_rx_count = rx_count;
 
-        web_has_data = true; 
-        web_last_update = millis(); 
+        web_has_data = true;
+        web_last_update = millis();
 
-        xSemaphoreGive(telemetry_mutex); 
+        xSemaphoreGive(telemetry_mutex);
     }
 }
 
-bool web_ui_get_command(bool &has_pump, bool &pump_state, bool &has_fan, bool &fan_state){
-    if (command_queue == NULL) return false;
+bool web_ui_get_command(bool &has_pump, bool &pump_state, bool &has_fan, bool &fan_state)
+{
+    if (command_queue == NULL)
+        return false;
 
     WebCommand cmd = {};
 
-    if (xQueueReceive(command_queue, &cmd, 0) != pdTRUE) return false;
+    if (xQueueReceive(command_queue, &cmd, 0) != pdTRUE)
+        return false;
 
     has_pump = cmd.has_pump;
     pump_state = cmd.pump_state;
@@ -87,7 +98,7 @@ bool web_ui_get_command(bool &has_pump, bool &pump_state, bool &has_fan, bool &f
     return true;
 }
 
-static const char* mainPage()
+static const char *mainPage()
 {
     return R"rawliteral(
 <!DOCTYPE html>
@@ -521,23 +532,27 @@ static const char* mainPage()
 )rawliteral";
 }
 
-//Hàm trả về nội dung HTML khi truy cập địa chỉ IP của Node Center 
-static void handleRoot(){
-    server.send(200, "text/html; charset=utf-8",mainPage());
+// Hàm trả về nội dung HTML khi truy cập địa chỉ IP của Node Center
+static void handleRoot()
+{
+    server.send(200, "text/html; charset=utf-8", mainPage());
 }
 
-static void handleSensors(){
-    struct_telemetry snapshot = {}; 
-    uint32_t rx_count = 0; 
-    uint32_t last_update = 0; 
-    bool has_data = false; 
+static void handleSensors()
+{
+    struct_telemetry snapshot = {};
+    uint32_t rx_count = 0;
+    uint32_t last_update = 0;
+    bool has_data = false;
 
-    if(telemetry_mutex == NULL){
+    if (telemetry_mutex == NULL)
+    {
         server.send(503, "application/json", "{\"error\":\"Mutex unavailable\"}");
-        return; 
+        return;
     }
 
-    if (xSemaphoreTake(telemetry_mutex,pdMS_TO_TICKS(100)) != pdTRUE){
+    if (xSemaphoreTake(telemetry_mutex, pdMS_TO_TICKS(100)) != pdTRUE)
+    {
         server.send(503, "application/json", "{\"error\":\"Telemetry unavailable\"}");
         return;
     }
@@ -559,7 +574,8 @@ static void handleSensors(){
 
     doc["stale"] = !has_data || age_ms > TELEMETRY_TIMEOUT_MS;
 
-    if (has_data){
+    if (has_data)
+    {
         doc["age_ms"] = age_ms;
 
         doc["packet_id"] = snapshot.packet_id;
@@ -588,13 +604,16 @@ static void handleSensors(){
     server.send(200, "application/json", response);
 }
 
-static void handleControl(){
-    if (command_queue == NULL || telemetry_mutex == NULL){
+static void handleControl()
+{
+    if (command_queue == NULL || telemetry_mutex == NULL)
+    {
         server.send(503, "application/json", "{\"error\":\"Webserver not ready\"}");
         return;
     }
 
-    if (!server.hasArg("plain")){
+    if (!server.hasArg("plain"))
+    {
         server.send(400, "application/json", "{\"error\":\"Missing request body\"}");
         return;
     }
@@ -603,7 +622,8 @@ static void handleControl(){
 
     DeserializationError error = deserializeJson(doc, server.arg("plain"));
 
-    if (error || !doc.is<JsonObject>()){
+    if (error || !doc.is<JsonObject>())
+    {
         server.send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
         return;
     }
@@ -611,8 +631,10 @@ static void handleControl(){
     WebCommand cmd = {};
 
     // Kiem tra lenh dieu khien bom
-    if (doc.containsKey("pump")){
-        if (!doc["pump"].is<bool>()){
+    if (doc.containsKey("pump"))
+    {
+        if (!doc["pump"].is<bool>())
+        {
             server.send(400, "application/json", "{\"error\":\"Invalid pump state\"}");
             return;
         }
@@ -621,8 +643,10 @@ static void handleControl(){
     }
 
     // Kiem tra lenh dieu khien quat
-    if (doc.containsKey("fan")){
-        if (!doc["fan"].is<bool>()){
+    if (doc.containsKey("fan"))
+    {
+        if (!doc["fan"].is<bool>())
+        {
             server.send(400, "application/json", "{\"error\":\"Invalid fan state\"}");
             return;
         }
@@ -631,29 +655,33 @@ static void handleControl(){
         cmd.fan_state = doc["fan"].as<bool>();
     }
 
-    if (!cmd.has_pump && !cmd.has_fan){
-        server.send(400, "application/json","{\"error\":\"No valid command\"}");
+    if (!cmd.has_pump && !cmd.has_fan)
+    {
+        server.send(400, "application/json", "{\"error\":\"No valid command\"}");
         return;
     }
 
     // Kiem tra Node Sensor con gui telemetry hay khong
-    if (xSemaphoreTake(telemetry_mutex, pdMS_TO_TICKS(100)) != pdTRUE){
+    if (xSemaphoreTake(telemetry_mutex, pdMS_TO_TICKS(100)) != pdTRUE)
+    {
         server.send(503, "application/json", "{\"error\":\"Telemetry unavailable\"}");
         return;
     }
 
-    bool sensor_ready =web_has_data &&
-        (millis() - web_last_update <= TELEMETRY_TIMEOUT_MS);
+    bool sensor_ready = web_has_data &&
+                        (millis() - web_last_update <= TELEMETRY_TIMEOUT_MS);
 
     xSemaphoreGive(telemetry_mutex);
 
-    if (!sensor_ready){
+    if (!sensor_ready)
+    {
         server.send(503, "application/json", "{\"error\":\"Sensor data unavailable or stale\"}");
         return;
     }
 
     // Dua lenh vao Command Queue
-    if (xQueueSend(command_queue, &cmd, 0) != pdTRUE){
+    if (xQueueSend(command_queue, &cmd, 0) != pdTRUE)
+    {
         server.send(503, "application/json", "{\"error\":\"Command queue full\"}");
         return;
     }
@@ -669,13 +697,11 @@ static void setupServer()
 
     server.on("/control", HTTP_POST, handleControl);
 
-    server.onNotFound([](){
-        server.send(
-            404,
-            "application/json",
-            "{\"error\":\"Route not found\"}"
-        );
-    });
+    server.onNotFound([]()
+                      { server.send(
+                            404,
+                            "application/json",
+                            "{\"error\":\"Route not found\"}"); });
 
     server.begin();
 
@@ -684,7 +710,8 @@ static void setupServer()
 
 void main_server_task(void *pvParameters)
 {
-    if (telemetry_mutex == NULL || command_queue == NULL){
+    if (telemetry_mutex == NULL || command_queue == NULL)
+    {
         Serial.println("[WEB] Initialization required");
         vTaskDelete(NULL);
         return;

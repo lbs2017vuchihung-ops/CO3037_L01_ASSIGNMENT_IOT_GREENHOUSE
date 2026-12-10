@@ -43,6 +43,7 @@ class FarmLabGateway:
         self.serial_lock = threading.Lock()
         self.running = False
         self.last_packet_time = 0.0
+        self.last_mode_cmd_time = 0.0
 
         # Dữ liệu dùng chung đồng bộ 3 nơi: Node Center <-> Web UI <-> CoreIOT
         self.state = {
@@ -127,6 +128,7 @@ class FarmLabGateway:
                         is_auto = parse_bool_param(attr_data[k])
                         if is_auto != self.state["auto_mode"]:
                             self.state["auto_mode"] = is_auto
+                            self.last_mode_cmd_time = time.time()
                             downlink_cmd = {"auto": is_auto}
                             self.push_log(
                                 f"[CoreIOT -> Web & Center] Auto Mode = {is_auto}")
@@ -168,6 +170,7 @@ class FarmLabGateway:
                 if method in ("setAutoMode", "setAuto", "setManualMode", "setMode", "auto_mode", "auto", "setValue"):
                     is_auto = parse_bool_param(params)
                     self.state["auto_mode"] = is_auto
+                    self.last_mode_cmd_time = time.time()
                     downlink_cmd = {"auto": is_auto}
                     rpc_reply = is_auto
 
@@ -260,14 +263,9 @@ class FarmLabGateway:
         """Xử lý khi người dùng gạt công tắc trên Web -> gửi xuống Center & cập nhật CoreIOT."""
         if device == "auto":
             self.state["auto_mode"] = value
+            self.last_mode_cmd_time = time.time()
             cmd = {"auto": value}
             desc = f"Chế độ tự động -> {'AUTO (Khóa nút tay)' if value else 'MANUAL (Mở khóa nút tay)'}"
-            if self.mqtt_client and self.state.get("mqtt_ok"):
-                self.mqtt_client.publish(
-                    "v1/devices/me/attributes",
-                    json.dumps({"auto_mode": bool(value)}),
-                    qos=1,
-                )
         elif device in ("pump", "fan"):
             if self.state["auto_mode"]:
                 self.push_log(
@@ -335,6 +333,12 @@ class FarmLabGateway:
                 time.sleep(0.5)
                 self.state["serial_ok"] = True
                 self.push_log(f"[Serial] Đã mở cổng {port} @ {baud} bps")
+                self.last_mode_cmd_time = time.time()
+                self.send_command_to_center({
+                    "temp_threshold": self.state["temp_threshold"],
+                    "soil_threshold": self.state["soil_threshold"],
+                })
+                self.send_command_to_center({"auto": self.state["auto_mode"]})
                 return
             except serial.SerialException as e:
                 self.state["serial_ok"] = False
@@ -392,6 +396,13 @@ class FarmLabGateway:
 
                     if "fan_state" in data:
                         self.state["fan_state"] = bool(data["fan_state"])
+                    if "auto_mode" in data and (time.time() - self.last_mode_cmd_time) > 3.0:
+                        hw_auto = bool(data["auto_mode"])
+                        if hw_auto != self.state["auto_mode"]:
+                            self.state["auto_mode"] = hw_auto
+                            self.push_log(
+                                f"[Center -> Web & CoreIOT] Auto Mode = {hw_auto}")
+                            self.publish_actuator_state()
 
                     self.history.append({
                         "time": datetime.now().strftime("%H:%M:%S"),

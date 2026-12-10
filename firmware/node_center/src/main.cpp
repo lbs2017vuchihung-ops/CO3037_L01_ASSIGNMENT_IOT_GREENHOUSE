@@ -16,28 +16,34 @@ static uint32_t g_display_rx_count = 0;
 
 static PumpLevel g_cmd_pump_level = PUMP_OFF_GREEN;
 static bool g_cmd_fan_state = false;
+static bool g_cmd_auto_mode = false;
 // Slider thresholds received from PC Gateway or CoreIOT RPC.
 static float g_temp_threshold = 35.0f;
 static uint8_t g_soil_threshold = 40;
 
-static bool valid_thresholds(bool has_temp, float temp, bool has_soil, int soil) {
-  return (!has_temp || (isfinite(temp) && temp >= 15.0f && temp <= 45.0f)) &&
-         (!has_soil || (soil >= 10 && soil <= 90));
+static bool valid_thresholds(bool has_temp, float temp, bool has_soil, int soil)
+{
+  return (!has_temp || (isfinite(temp) && temp >= 0.0f && temp <= 50.0f)) &&
+         (!has_soil || (soil >= 0 && soil <= 100));
 }
 
-static bool send_slider_thresholds(bool has_temp, float temp, bool has_soil, int soil) {
-  if (!valid_thresholds(has_temp, temp, has_soil, soil)) {
+static bool send_slider_thresholds(bool has_temp, float temp, bool has_soil, int soil)
+{
+  if (!valid_thresholds(has_temp, temp, has_soil, soil))
+  {
     Serial.println("[SLIDER] Invalid threshold, ignored");
     return false;
   }
-  if (!espnow_send_thresholds(has_temp, temp, has_soil, (uint8_t)soil)) return false;
-  if (has_temp) g_temp_threshold = temp;
-  if (has_soil) g_soil_threshold = (uint8_t)soil;
+  if (!espnow_send_thresholds(has_temp, temp, has_soil, (uint8_t)soil))
+    return false;
+  if (has_temp)
+    g_temp_threshold = temp;
+  if (has_soil)
+    g_soil_threshold = (uint8_t)soil;
   Serial.printf("[SLIDER] Queued for Sensor: temp=%.1f soil=%u (flags %d/%d)\n",
                 g_temp_threshold, (unsigned)g_soil_threshold, has_temp, has_soil);
   return true;
 }
-
 
 void onCoreIOTRpcCallback(char *topic, byte *payload, unsigned int length)
 {
@@ -50,19 +56,21 @@ void onCoreIOTRpcCallback(char *topic, byte *payload, unsigned int length)
   const char *method = doc["method"] | "";
   PumpLevel target_level = g_cmd_pump_level;
   bool target_fan = g_cmd_fan_state;
-  bool auto_mode = false;
+  bool auto_mode = g_cmd_auto_mode;
   bool valid_cmd = false;
 
   // Slider RPC (direct MQTT option). PC Gateway uses Serial JSON below.
-  if (strcmp(method, "setTempThreshold") == 0 || strcmp(method, "setSoilThreshold") == 0) {
+  if (strcmp(method, "setTempThreshold") == 0 || strcmp(method, "setSoilThreshold") == 0)
+  {
     const bool is_temp = strcmp(method, "setTempThreshold") == 0;
     const bool has_number = doc["params"].is<float>() || doc["params"].is<int>();
     const bool ok = has_number && send_slider_thresholds(is_temp,
-        is_temp ? doc["params"].as<float>() : g_temp_threshold,
-        !is_temp, is_temp ? (int)g_soil_threshold : doc["params"].as<int>());
+                                                         is_temp ? doc["params"].as<float>() : g_temp_threshold,
+                                                         !is_temp, is_temp ? (int)g_soil_threshold : doc["params"].as<int>());
     String topicStr(topic);
     int lastSlash = topicStr.lastIndexOf('/');
-    if (lastSlash >= 0) {
+    if (lastSlash >= 0)
+    {
       String respTopic = "v1/devices/me/rpc/response/" + topicStr.substring(lastSlash + 1);
       mqttClient.publish(respTopic.c_str(), ok ? "{\"status\":\"QUEUED\"}" : "{\"status\":\"ERROR\"}");
     }
@@ -73,17 +81,20 @@ void onCoreIOTRpcCallback(char *topic, byte *payload, unsigned int length)
   {
     int lvl = constrain(doc["params"].as<int>(), 0, 2);
     target_level = (PumpLevel)lvl;
+    auto_mode = false;
     valid_cmd = true;
   }
   else if (strcmp(method, "setPump") == 0)
   {
     bool state = doc["params"].as<bool>();
     target_level = state ? PUMP_HIGH_RED : PUMP_OFF_GREEN;
+    auto_mode = false;
     valid_cmd = true;
   }
   else if (strcmp(method, "setFan") == 0)
   {
     target_fan = doc["params"].as<bool>();
+    auto_mode = false;
     valid_cmd = true;
   }
   else if (strcmp(method, "setAutoMode") == 0)
@@ -101,6 +112,7 @@ void onCoreIOTRpcCallback(char *topic, byte *payload, unsigned int length)
     {
       g_cmd_pump_level = target_level;
       g_cmd_fan_state = target_fan;
+      g_cmd_auto_mode = auto_mode;
     }
 
     String topicStr(topic);
@@ -112,6 +124,7 @@ void onCoreIOTRpcCallback(char *topic, byte *payload, unsigned int length)
       StaticJsonDocument<64> respDoc;
       respDoc["pump_level"] = (int)target_level;
       respDoc["fan_state"] = g_cmd_fan_state;
+      respDoc["auto_mode"] = g_cmd_auto_mode;
       respDoc["status"] = command_queued ? "OK" : "ERROR";
       char respBuf[64];
       serializeJson(respDoc, respBuf);
@@ -137,7 +150,7 @@ void ensureCoreIOTConnected()
 
 void publishTelemetry(const struct_telemetry &d, uint32_t rx_count)
 {
-  StaticJsonDocument<256> doc;
+  StaticJsonDocument<320> doc;
   doc["packet_id"] = d.packet_id;
   doc["rx_count"] = rx_count;
   doc["temp"] = serialized(String(d.temp, 1));
@@ -150,18 +163,24 @@ void publishTelemetry(const struct_telemetry &d, uint32_t rx_count)
   doc["pump_level"] = (int)d.pump_level;
   doc["pump_state"] = (d.pump_level > PUMP_OFF_GREEN);
   doc["fan_state"] = d.fan_state;
+  doc["auto_mode"] = d.auto_mode;
   // LED reports temperature deviation from slider setpoint, not pump level.
-  if (!isfinite(d.temp) || d.packet_id == 0) {
+  if (!isfinite(d.temp) || d.packet_id == 0)
+  {
     doc["led_color"] = "OFF";
-  } else {
+  }
+  else
+  {
     const float delta = fabsf(d.temp - g_temp_threshold);
-    doc["led_color"] = (delta <= 2.0f) ? "GREEN" : (delta <= 5.0f) ? "YELLOW" : "RED";
+    doc["led_color"] = (delta <= 2.0f) ? "GREEN" : (delta <= 5.0f) ? "YELLOW"
+                                                                   : "RED";
   }
 
-  char jsonBuffer[256];
+  char jsonBuffer[320];
   serializeJson(doc, jsonBuffer);
 
   Serial.println(jsonBuffer);
+  Serial.flush();
 
   if (ENABLE_DIRECT_COREIOT_MQTT && mqttClient.connected())
   {
@@ -203,6 +222,7 @@ void taskCoreIOTAndGateway(void *pvParameters)
 
       g_cmd_pump_level = new_pkt.pump_level;
       g_cmd_fan_state = new_pkt.fan_state;
+      g_cmd_auto_mode = new_pkt.auto_mode;
 
       web_ui_update_telemetry(new_pkt, rx_cnt);
 
@@ -216,25 +236,26 @@ void taskCoreIOTAndGateway(void *pvParameters)
       cmdLine.trim();
       if (cmdLine.startsWith("{"))
       {
-        StaticJsonDocument<128> cmdDoc;
+        StaticJsonDocument<192> cmdDoc;
         if (!deserializeJson(cmdDoc, cmdLine))
         {
           // Dedicated slider messages do not alter mode, pump or fan.
           // PC Gateway sends: {"temp_threshold":35.0,"soil_threshold":40}
           const bool has_temp = cmdDoc.containsKey("temp_threshold");
           const bool has_soil = cmdDoc.containsKey("soil_threshold");
-          if (has_temp || has_soil) {
+          if (has_temp || has_soil)
+          {
             const bool numeric = (!has_temp || cmdDoc["temp_threshold"].is<float>() ||
                                   cmdDoc["temp_threshold"].is<int>()) &&
                                  (!has_soil || cmdDoc["soil_threshold"].is<int>());
             const bool ok = numeric && send_slider_thresholds(
-                has_temp, has_temp ? cmdDoc["temp_threshold"].as<float>() : g_temp_threshold,
-                has_soil, has_soil ? cmdDoc["soil_threshold"].as<int>() : (int)g_soil_threshold);
+                                           has_temp, has_temp ? cmdDoc["temp_threshold"].as<float>() : g_temp_threshold,
+                                           has_soil, has_soil ? cmdDoc["soil_threshold"].as<int>() : (int)g_soil_threshold);
             Serial.printf("[SLIDER SERIAL] %s -> %s\n", cmdLine.c_str(), ok ? "QUEUED" : "REJECTED");
             // Slider frame is independent of legacy actuator commands.
             continue;
           }
-          bool auto_cmd = cmdDoc["auto"] | false;
+          bool auto_cmd = cmdDoc.containsKey("auto") ? cmdDoc["auto"].as<bool>() : g_cmd_auto_mode;
           bool has_update = false;
           if (cmdDoc.containsKey("pump_level"))
           {
@@ -257,6 +278,10 @@ void taskCoreIOTAndGateway(void *pvParameters)
           if (has_update || cmdDoc.containsKey("auto"))
           {
             bool ok = espnow_send_command(g_cmd_pump_level, g_cmd_fan_state, auto_cmd);
+            if (ok)
+            {
+              g_cmd_auto_mode = auto_cmd;
+            }
             Serial.printf("[SERIAL RX] %s -> pump=%d, fan=%d, auto=%d, espnow_ok=%d\n",
                           cmdLine.c_str(), (int)g_cmd_pump_level, g_cmd_fan_state ? 1 : 0,
                           auto_cmd ? 1 : 0, ok ? 1 : 0);
@@ -289,6 +314,7 @@ void taskCoreIOTAndGateway(void *pvParameters)
       {
         g_cmd_pump_level = target_level;
         g_cmd_fan_state = target_fan;
+        g_cmd_auto_mode = false;
 
         Serial.println("[WEB] ESP-NOW command queued");
       }
@@ -317,6 +343,7 @@ void taskOledDisplay(void *pvParameters)
 
 void setup()
 {
+  Serial.setTxBufferSize(1024);
   Serial.begin(115200);
   vTaskDelay(pdMS_TO_TICKS(500));
 
@@ -378,5 +405,6 @@ void setup()
 
 void loop()
 {
+
   vTaskDelay(pdMS_TO_TICKS(1000));
 }

@@ -20,16 +20,17 @@ enum PumpLevel : uint8_t
 // Node Sensor -> Center (Center đóng gói thành JSON gửi gateway/CoreIOT)
 typedef struct __attribute__((packed))
 {
-    uint32_t packet_id; // Số thứ tự gói (1, 2, 3...)
-    float temp;         // Nhiệt độ không khí (°C)
-    float hum_air;      // Độ ẩm không khí (%)
-    int hum_soil;       // Độ ẩm đất (%)
-    int light;          // Cường độ ánh sáng (%)
-    int nitrogen;       // N (mg/kg)
-    int phosphorus;     // P (mg/kg)
-    int potassium;      // K (mg/kg)
+    uint32_t packet_id;   // Số thứ tự gói (1, 2, 3...)
+    float temp;           // Nhiệt độ không khí (°C)
+    float hum_air;        // Độ ẩm không khí (%)
+    int hum_soil;         // Độ ẩm đất (%)
+    int light;            // Cường độ ánh sáng (%)
+    int nitrogen;         // N (mg/kg)
+    int phosphorus;       // P (mg/kg)
+    int potassium;        // K (mg/kg)
     PumpLevel pump_level; // Trạng thái bơm THỰC TẾ: 0 tắt, 1/2 đang bơm
-    bool fan_state;     // Trạng thái quạt THỰC TẾ
+    bool fan_state;       // Trạng thái quạt THỰC TẾ
+    bool auto_mode;       // Trạng thái chế độ THỰC TẾ: true = AUTO, false = MANUAL
 } struct_telemetry;
 
 // Center -> Node Sensor (từ Web gateway / CoreIOT RPC / Web LAN của Center)
@@ -43,14 +44,15 @@ typedef struct __attribute__((packed))
     uint8_t soil_threshold; // Slider độ ẩm đất (10..90 %)
 } struct_command;
 
-enum : uint8_t {
+enum : uint8_t
+{
     CMD_APPLY_MODE = 1 << 0,
     CMD_APPLY_MANUAL = 1 << 1,
     CMD_APPLY_TEMP_THRESHOLD = 1 << 2,
     CMD_APPLY_SOIL_THRESHOLD = 1 << 3
 };
 
-static_assert(sizeof(struct_telemetry) == 34, "struct_telemetry phai khop Node Center (34 byte)");
+static_assert(sizeof(struct_telemetry) == 35, "struct_telemetry phai khop Node Center (34 byte)");
 static_assert(sizeof(struct_command) == 9, "struct_command phai khop Node Center (9 byte)");
 
 // Đồng bộ kênh Wi-Fi với router mà Node Center đang kết nối rồi khởi tạo ESP-NOW

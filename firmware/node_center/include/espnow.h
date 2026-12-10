@@ -22,6 +22,7 @@ typedef struct __attribute__((packed))
     int potassium;
     PumpLevel pump_level;
     bool fan_state;
+    bool auto_mode;
 } struct_telemetry;
 
 typedef struct __attribute__((packed))
@@ -34,7 +35,8 @@ typedef struct __attribute__((packed))
     uint8_t soil_threshold; // Slider độ ẩm đất (10..90 %)
 } struct_command;
 
-enum : uint8_t {
+enum : uint8_t
+{
     CMD_APPLY_MODE = 1 << 0,
     CMD_APPLY_MANUAL = 1 << 1,
     CMD_APPLY_TEMP_THRESHOLD = 1 << 2,
