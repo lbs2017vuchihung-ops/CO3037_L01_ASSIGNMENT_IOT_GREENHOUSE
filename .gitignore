@@ -1,5 +1,6 @@
 # PlatformIO
 .pio/
+compile_commands.json
 
 # Python
 __pycache__/
@@ -12,5 +13,15 @@ config.h
 config.yaml
 .env
 
+# Database & Logs
+*.db
+*.db-journal
+*.db-wal
+*.log
+
 # VS Code local paths
 .vscode/
+
+# OS
+.DS_Store
+Thumbs.db
