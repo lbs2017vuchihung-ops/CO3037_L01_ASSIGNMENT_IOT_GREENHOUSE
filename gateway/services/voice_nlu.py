@@ -230,7 +230,7 @@ def parse_voice_command(raw_text: str, state: dict | None = None, current_auto_m
     if _contains_any(text, HUM_KEYWORDS):
         hum_air = float(st.get("hum_air", 0.0))
         hum_soil = int(st.get("hum_soil", 0))
-        soil_th = float(st.get("soil_threshold", 38))
+        soil_th = float(st.get("soil_threshold", 40.0))
         return {
             "ok": True,
             "action": "query_sensor",
@@ -341,7 +341,7 @@ if __name__ == "__main__":
         "light": 55,
         "auto_mode": False,
         "temp_threshold": 35.0,
-        "soil_threshold": 38,
+        "soil_threshold": 40.0,
     }
     tests = [
         "Đặt ngưỡng nhiệt độ 32 độ",

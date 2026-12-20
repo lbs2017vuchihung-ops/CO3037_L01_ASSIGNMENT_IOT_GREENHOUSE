@@ -147,7 +147,7 @@
         "configurationVersion": 0,
         "configuration": {
           "scriptLang": "JS",
-          "jsScript": "return metadata.shared_auto_mode === \"true\";",
+          "jsScript": "return msg.auto_mode === true && metadata.shared_auto_mode === \"true\";",
           "tbelScript": "return msg.temperature > 20;"
         },
         "additionalInfo": {

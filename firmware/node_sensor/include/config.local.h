@@ -1,3 +1,0 @@
-#pragma once
-#define WIFI_SSID "ACLAB"
-#define GREENHOUSE_CENTER_MAC_INIT {0xA4, 0xCB, 0x8F, 0xF1, 0x32, 0x30}

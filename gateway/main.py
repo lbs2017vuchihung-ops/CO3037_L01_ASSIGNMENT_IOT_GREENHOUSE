@@ -58,7 +58,7 @@ class FarmLabGateway:
             "pump_state": False,
             "fan_state": False,
             "temp_threshold": 35.0,
-            "soil_threshold": 38,
+            "soil_threshold": 40,
             # False = MANUAL (điều khiển tay), True = AUTO (tự động)
             "auto_mode": False,
             "serial_ok": False,
@@ -147,7 +147,7 @@ class FarmLabGateway:
                 for sk in ("soil_threshhold", "soil_threshold"):
                     if sk in attr_data:
                         new_soil_th = int(float(attr_data[sk]))
-                        if int(self.state.get("soil_threshold", 38)) != new_soil_th:
+                        if int(self.state.get("soil_threshold", 40)) != new_soil_th:
                             self.state["soil_threshold"] = new_soil_th
                             self.push_log(
                                 f"[CoreIOT -> Web] Soil Threshold = {new_soil_th}%")
@@ -290,6 +290,10 @@ class FarmLabGateway:
 
     def set_threshold(self, key: str, value):
         """Cập nhật ngưỡng từ Web/Voice và đồng bộ lên CoreIOT + Node Center."""
+        if key == "soil_threshold":
+            value = int(round(float(value)))
+        elif key == "temp_threshold":
+            value = round(float(value), 1)
         self.state[key] = value
         label = "Ngưỡng nhiệt độ" if key == "temp_threshold" else "Ngưỡng độ ẩm đất"
         unit = "°C" if key == "temp_threshold" else "%"
